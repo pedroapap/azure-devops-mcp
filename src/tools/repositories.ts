@@ -31,6 +31,7 @@ import { WebApiTagDefinition } from "azure-devops-node-api/interfaces/CoreInterf
 import { PolicyEvaluationStatus } from "azure-devops-node-api/interfaces/PolicyInterfaces.js";
 import { extractAdoStreamError, getEnumKeys, streamToString, apiVersion } from "../utils.js";
 import { orgName } from "../index.js";
+import { getSearchBaseUrl } from "../server-url.js";
 import { createExternalContentResponse } from "../shared/content-safety.js";
 
 const REPO_TOOLS = {
@@ -891,7 +892,7 @@ function configureRepoTools(server: McpServer, tokenProvider: () => Promise<stri
       }
 
       const accessToken = await tokenProvider();
-      const url = `https://almsearch.dev.azure.com/${orgName}/_apis/search/commitSearchResults?api-version=${apiVersion}`;
+      const url = `${getSearchBaseUrl(orgName)}/_apis/search/commitSearchResults?api-version=${apiVersion}`;
 
       const requestBody: Record<string, unknown> = { searchText, includeFacets, $skip: skip, $top: top };
 

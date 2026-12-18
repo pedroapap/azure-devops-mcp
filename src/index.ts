@@ -18,6 +18,7 @@ import { UserAgentComposer } from "./useragent.js";
 import { getCliArgs } from "./utils.js";
 import { packageVersion } from "./version.js";
 import { DomainsManager } from "./shared/domains.js";
+import { createWindowsAuth, type WindowsAuth } from "./windows-auth.js";
 
 function isGitHubCodespaceEnv(): boolean {
   return process.env.CODESPACES === "true" && !!process.env.CODESPACE_NAME;
@@ -46,9 +47,9 @@ const argv = yargs(getCliArgs())
   })
   .option("authentication", {
     alias: "a",
-    describe: "Type of authentication to use. Supported values are 'interactive', 'azcli', 'env', 'envvar', and 'pat' (default: 'interactive')",
+    describe: "Type of authentication to use. Use 'windows' for on-premises Kerberos with the signed-in Windows account.",
     type: "string",
-    choices: ["interactive", "azcli", "env", "envvar", "pat"],
+    choices: ["interactive", "azcli", "env", "envvar", "pat", "windows"],
     default: defaultAuthenticationType,
   })
   .option("tenant", {
@@ -65,11 +66,11 @@ const orgUrl = getOrgUrl(orgName);
 const domainsManager = new DomainsManager(argv.domains);
 export const enabledDomains = domainsManager.getEnabledDomains();
 
-function getAzureDevOpsClient(getAzureDevOpsToken: () => Promise<string>, userAgentComposer: UserAgentComposer, authType: string): () => Promise<WebApi> {
+function getAzureDevOpsClient(getAzureDevOpsToken: () => Promise<string>, userAgentComposer: UserAgentComposer, authType: string, windows?: WindowsAuth): () => Promise<WebApi> {
   return async () => {
     const accessToken = await getAzureDevOpsToken();
-    const authHandler = authType === "pat" ? getPersonalAccessTokenHandler(extractPatForHandler(accessToken)) : getBearerHandler(accessToken);
-    const connection = new WebApi(orgUrl, authHandler, undefined, {
+    const authHandler = windows?.handler ?? (authType === "pat" ? getPersonalAccessTokenHandler(extractPatForHandler(accessToken)) : getBearerHandler(accessToken));
+    const connection = new WebApi(orgUrl, authHandler, windows ? { allowRedirects: false } : undefined, {
       productName: "AzureDevOps.MCP",
       productVersion: packageVersion,
       userAgent: userAgentComposer.userAgent,
@@ -79,6 +80,7 @@ function getAzureDevOpsClient(getAzureDevOpsToken: () => Promise<string>, userAg
 }
 
 async function main() {
+  const windows = argv.authentication === "windows" ? await createWindowsAuth(getServerUrl()) : undefined;
   logger.info("Starting Azure DevOps MCP Server", {
     organization: orgName,
     organizationUrl: orgUrl,
@@ -106,7 +108,11 @@ async function main() {
   };
   // Tenant discovery only applies to Azure DevOps Services; skip it for an on-premises SERVER_URL.
   const tenantId = argv.tenant ?? (getServerUrl() ? undefined : await getOrgTenant(orgName));
-  const authenticator = createAuthenticator(argv.authentication, tenantId);
+  const authenticator = windows?.tokenProvider ?? createAuthenticator(argv.authentication, tenantId);
+
+  if (windows) {
+    globalThis.fetch = windows.fetch;
+  }
 
   if (argv.authentication === "pat") {
     const basicValue = await authenticator();
@@ -117,7 +123,7 @@ async function main() {
   // removing prompts until further notice
   // configurePrompts(server);
 
-  configureAllTools(server, authenticator, getAzureDevOpsClient(authenticator, userAgentComposer, argv.authentication), () => userAgentComposer.userAgent, enabledDomains);
+  configureAllTools(server, authenticator, getAzureDevOpsClient(authenticator, userAgentComposer, argv.authentication, windows), () => userAgentComposer.userAgent, enabledDomains);
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

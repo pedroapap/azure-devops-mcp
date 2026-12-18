@@ -41,6 +41,41 @@ When `SERVER_URL` is set:
   `SERVER_URL`, so the PAT is never sent anywhere else.
 - Tenant discovery (a cloud-only lookup) is skipped.
 
+### Windows integrated authentication (Kerberos)
+
+Use `--authentication windows` when the MCP process runs on Windows under the
+account that should access Azure DevOps Server. The HTTPS server must accept
+Negotiate and have a working HTTP service principal for its DNS name. This mode
+uses the current Windows session through SSPI. It does not prompt for a password,
+read a PAT or fall back to NTLM. The server still enforces the user's permissions.
+
+Install the optional [kerberos](https://github.com/mongodb-js/kerberos) peer
+alongside the on-premises package. For example, from a checkout containing
+this change, build and test an isolated installation in PowerShell with Node 24:
+
+```powershell
+npm ci
+$archive = npm pack --silent --ignore-scripts | Select-Object -Last 1
+$install = Join-Path $env:LOCALAPPDATA 'ado-mcp-windows'
+New-Item -ItemType Directory -Force $install | Out-Null
+npm install --prefix $install --no-save "./$archive" kerberos@7
+$env:SERVER_URL = 'https://ado.contoso.com/tfs'
+node --use-system-ca "$install/node_modules/@azure-devops/mcp/dist/index.js" DefaultCollection --authentication windows
+```
+
+In an MCP client use `node` as the command, the absolute path to the installed
+entry point and the same arguments as above. Set `SERVER_URL` in the server
+environment. Use a separate process for each collection. For a live read-only
+check, call `core_list_projects` and compare the results with the signed-in user's
+project list. Test a search tool separately if Search is installed.
+
+Only the configured HTTPS origin can receive a ticket. Redirects, cross-origin
+artifact downloads and SDK requests requiring a streamed body to be replayed
+are unsupported. The SDK retries once on a Negotiate challenge. Direct REST
+calls get a new ticket before sending. If authentication fails, verify the
+Windows session, corporate network, DNS name, service principal and certificate
+trust. For a missing native module, check the installed peer and Node ABI.
+
 ### On-Premises Limitations
 
 - **Internal certificate authority**: Node.js does not use the operating
